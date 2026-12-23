@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.0（libxposed API 101 升级）
+
+- **迁移至现代 `libxposed` API 101**：
+  - 入口类 `WifiSwitchHook` 改继承 `io.github.libxposed.api.XposedModule`，使用 `onSystemServerStarting` 与 `ExceptionMode.PROTECTIVE` 拦截链，彻底消除 LSPosed 管理器对旧版 Xposed API 82 的废弃提示。
+  - 配置通道由 `XSharedPreferences` / `MODE_WORLD_READABLE` 迁移至 `io.github.libxposed:service` 的 `RemotePreferences` + 变更监听器，实现真正零轮询即时热生效。
+  - 新增 `META-INF/xposed/{module.prop,java_init.list,scope.list}`，移除旧版 `assets/xposed_init` 与清单 `xposed*` `<meta-data>`；新增轻量纯 Java 反射工具 `XposedReflect.java`。
+  - `versionCode` 递增为 `6`（`versionName="1.1.0"`），支持从旧测试包直接覆盖升级。
+  - 同步更新 `build.ps1` 与 GitHub Actions workflow 自动拉取官方 `libxposed` API 101 依赖。
+
 ## v1.0.0（首次公开发布）
 
 - **Mainline APEX 适配**：动态捕获 `service-wifi.jar` 独立类加载器，兼容 Android 9 ~ 17 与 HyperOS 4；安装完 Wi-Fi Hook 后立即卸载启动探测 Hook，无常驻开销。

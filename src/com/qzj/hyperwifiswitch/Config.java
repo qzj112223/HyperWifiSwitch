@@ -1,11 +1,15 @@
 package com.qzj.hyperwifiswitch;
 
+import android.content.SharedPreferences;
+
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
-import de.robv.android.xposed.XSharedPreferences;
-
+/**
+ * HyperWifiSwitch 配置快照（适配 libxposed API 101 RemotePreferences）。
+ * 通过 OnSharedPreferenceChangeListener 实时事件驱动刷新，零轮询。
+ */
 public final class Config {
     public static final String PKG_NAME = "com.qzj.hyperwifiswitch";
     public static final String PREF_NAME = "config";
@@ -60,11 +64,11 @@ public final class Config {
     public static final int DEF_BONUS_PCT = 8;
     public static final boolean DEF_DEBUG_LOG = false;
 
-    private static final long RELOAD_THROTTLE_MS = 5000L;
-
-    private static volatile XSharedPreferences sPrefs;
-    private static volatile long sLastReloadMs = 0L;
+    private static volatile SharedPreferences sPrefs;
     private static volatile Config sCurrent = new Config();
+
+    private static final SharedPreferences.OnSharedPreferenceChangeListener sListener =
+            (p, key) -> reloadFrom(p);
 
     public final boolean enabled;
     public final boolean followSystemSwitch;
@@ -118,7 +122,7 @@ public final class Config {
         this.debugLog = DEF_DEBUG_LOG;
     }
 
-    private Config(XSharedPreferences p) {
+    private Config(SharedPreferences p) {
         this.enabled = p.getBoolean(KEY_ENABLED, DEF_ENABLED);
         this.followSystemSwitch = p.getBoolean(KEY_FOLLOW_SYSTEM_SWITCH, DEF_FOLLOW_SYSTEM_SWITCH);
         this.protectCallP2p = p.getBoolean(KEY_PROTECT_CALL_P2P, DEF_PROTECT_CALL_P2P);
@@ -132,7 +136,6 @@ public final class Config {
         this.enable2gFallback = p.getBoolean(KEY_ENABLE_2G_FALLBACK, DEF_ENABLE_2G_FALLBACK);
         int fb2g = clamp(p.getInt(KEY_RSSI5_FALLBACK_2G, DEF_RSSI5_FALLBACK_2G), -85, -55);
         int target5g = clamp(p.getInt(KEY_MIN_5G_TARGET_RSSI, DEF_MIN_5G_TARGET_RSSI), -80, -40);
-        // Hysteresis guardrail: ensure 5G recovery threshold is at least 6 dB stronger than 2.4G fallback threshold
         if (target5g < fb2g + 6) {
             target5g = Math.min(-40, fb2g + 6);
         }
@@ -151,35 +154,24 @@ public final class Config {
         this.debugLog = p.getBoolean(KEY_DEBUG_LOG, DEF_DEBUG_LOG);
     }
 
-    public static Config get() {
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (now - sLastReloadMs > RELOAD_THROTTLE_MS || sPrefs == null) {
-            synchronized (Config.class) {
-                if (now - sLastReloadMs > RELOAD_THROTTLE_MS || sPrefs == null) {
-                    sLastReloadMs = now;
-                    reloadLocked();
-                }
-            }
-        }
-        return sCurrent;
+    public static synchronized void attachRemotePrefs(SharedPreferences prefs) {
+        if (prefs == null) return;
+        sPrefs = prefs;
+        reloadFrom(prefs);
+        try {
+            prefs.registerOnSharedPreferenceChangeListener(sListener);
+        } catch (Throwable ignored) {}
     }
 
-    private static void reloadLocked() {
+    private static void reloadFrom(SharedPreferences prefs) {
+        if (prefs == null) return;
         try {
-            if (sPrefs == null) {
-                XSharedPreferences p = new XSharedPreferences(PKG_NAME, PREF_NAME);
-                p.makeWorldReadable();
-                sPrefs = p;
-            } else {
-                sPrefs.reload();
-            }
-            if (!sPrefs.getFile().canRead()) {
-                return;
-            }
-            sCurrent = new Config(sPrefs);
-        } catch (Throwable ignored) {
-            // Keep previous snapshot on read error.
-        }
+            sCurrent = new Config(prefs);
+        } catch (Throwable ignored) {}
+    }
+
+    public static Config get() {
+        return sCurrent;
     }
 
     public static Set<String> parseWhitelist(String raw) {
@@ -190,9 +182,7 @@ public final class Config {
         String[] parts = raw.split("[,，;；\\n]+");
         for (String p : parts) {
             String s = stripQuotes(p.trim());
-            if (!s.isEmpty()) {
-                set.add(s);
-            }
+            if (!s.isEmpty()) set.add(s);
         }
         return set;
     }

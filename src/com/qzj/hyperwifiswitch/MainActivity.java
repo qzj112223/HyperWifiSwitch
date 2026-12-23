@@ -23,9 +23,13 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import io.github.libxposed.service.XposedService;
+import io.github.libxposed.service.XposedServiceHelper;
+
 public class MainActivity extends Activity {
     private SharedPreferences prefs;
-    private boolean worldReadableOk = false;
+    private XposedService xposedService;
+    private boolean remoteReady = false;
 
     private Switch swEnabled;
     private Switch swFollowSystem;
@@ -54,13 +58,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        try {
-            prefs = getSharedPreferences(Config.PREF_NAME, Context.MODE_WORLD_READABLE);
-            worldReadableOk = true;
-        } catch (SecurityException e) {
-            prefs = getSharedPreferences(Config.PREF_NAME, Context.MODE_PRIVATE);
-            worldReadableOk = false;
-        }
+        prefs = getSharedPreferences(Config.PREF_NAME, Context.MODE_PRIVATE);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.parseColor("#F5F6F8"));
@@ -80,7 +78,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("澎湃OS 4 Wi-Fi 顺畅切换增强 v1.0.0 · 低功耗/系统联动/防误切");
+        subtitle.setText("澎湃OS 4 Wi-Fi 顺畅切换增强 v1.1.0 · libxposed API 101");
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         subtitle.setTextColor(Color.parseColor("#6B7280"));
         subtitle.setPadding(0, dp(2), 0, dp(14));
@@ -218,6 +216,65 @@ public class MainActivity extends Activity {
         root.addView(btnReset, resetLp);
 
         setContentView(scroll);
+        bindXposedService();
+    }
+
+    private void bindXposedService() {
+        try {
+            XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
+                @Override
+                public void onServiceBind(XposedService service) {
+                    xposedService = service;
+                    try {
+                        SharedPreferences remote = service.getRemotePreferences(Config.PREF_NAME);
+                        runOnUiThread(() -> {
+                            prefs = remote;
+                            remoteReady = true;
+                            applyPrefsToUi();
+                            updateStatusText();
+                        });
+                    } catch (Throwable t) {
+                        runOnUiThread(() -> {
+                            remoteReady = false;
+                            updateStatusText();
+                        });
+                    }
+                }
+
+                @Override
+                public void onServiceDied(XposedService service) {
+                    xposedService = null;
+                    runOnUiThread(() -> {
+                        remoteReady = false;
+                        prefs = getSharedPreferences(Config.PREF_NAME, Context.MODE_PRIVATE);
+                        updateStatusText();
+                    });
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    private void applyPrefsToUi() {
+        swEnabled.setChecked(prefs.getBoolean(Config.KEY_ENABLED, Config.DEF_ENABLED));
+        swFollowSystem.setChecked(prefs.getBoolean(Config.KEY_FOLLOW_SYSTEM_SWITCH, Config.DEF_FOLLOW_SYSTEM_SWITCH));
+        swProtectCallP2p.setChecked(prefs.getBoolean(Config.KEY_PROTECT_CALL_P2P, Config.DEF_PROTECT_CALL_P2P));
+        swPrefer5g.setChecked(prefs.getBoolean(Config.KEY_PREFER_5G, Config.DEF_PREFER_5G));
+        swEnable2gFallback.setChecked(prefs.getBoolean(Config.KEY_ENABLE_2G_FALLBACK, Config.DEF_ENABLE_2G_FALLBACK));
+        swEnableCellularFallback.setChecked(prefs.getBoolean(Config.KEY_ENABLE_CELLULAR_FALLBACK, Config.DEF_ENABLE_CELLULAR_FALLBACK));
+        swIgnoreChoice.setChecked(prefs.getBoolean(Config.KEY_IGNORE_CONNECT_CHOICE, Config.DEF_IGNORE_CONNECT_CHOICE));
+        swScreenOnOnly.setChecked(prefs.getBoolean(Config.KEY_SCREEN_ON_ONLY, Config.DEF_SCREEN_ON_ONLY));
+        swDebugLog.setChecked(prefs.getBoolean(Config.KEY_DEBUG_LOG, Config.DEF_DEBUG_LOG));
+        sbRssi5.setProgress(Math.max(0, prefs.getInt(Config.KEY_RSSI5_TRIGGER, Config.DEF_RSSI5_TRIGGER) - (-85)));
+        sbRssi5Fallback2g.setProgress(Math.max(0, prefs.getInt(Config.KEY_RSSI5_FALLBACK_2G, Config.DEF_RSSI5_FALLBACK_2G) - (-85)));
+        sbMin5gTarget.setProgress(Math.max(0, prefs.getInt(Config.KEY_MIN_5G_TARGET_RSSI, Config.DEF_MIN_5G_TARGET_RSSI) - (-80)));
+        sbRssi2.setProgress(Math.max(0, prefs.getInt(Config.KEY_RSSI2_TRIGGER, Config.DEF_RSSI2_TRIGGER) - (-88)));
+        sbMin2gTarget.setProgress(Math.max(0, prefs.getInt(Config.KEY_MIN_2G_TARGET_RSSI, Config.DEF_MIN_2G_TARGET_RSSI) - (-85)));
+        sbDelta.setProgress(Math.max(0, prefs.getInt(Config.KEY_MIN_DELTA_DB, Config.DEF_MIN_DELTA_DB) - 3));
+        sbCellularRssi.setProgress(Math.max(0, prefs.getInt(Config.KEY_CELLULAR_RSSI_THRESHOLD, Config.DEF_CELLULAR_RSSI_THRESHOLD) - (-85)));
+        sbManualProtect.setProgress(Math.max(0, prefs.getInt(Config.KEY_MANUAL_PROTECT_SEC, Config.DEF_MANUAL_PROTECT_SEC)));
+        sbCooldown.setProgress(Math.max(0, prefs.getInt(Config.KEY_COOLDOWN_SEC, Config.DEF_COOLDOWN_SEC) - 5));
+        sbScanInterval.setProgress(Math.max(0, prefs.getInt(Config.KEY_SCAN_INTERVAL_SEC, Config.DEF_SCAN_INTERVAL_SEC) - 5));
+        etWhitelist.setText(prefs.getString(Config.KEY_WHITELIST, Config.DEF_WHITELIST));
     }
 
     private void addCurrentWifiToWhitelist() {
@@ -253,10 +310,13 @@ public class MainActivity extends Activity {
 
     private void updateStatusText() {
         StringBuilder sb = new StringBuilder();
-        if (worldReadableOk) {
-            sb.append("LSPosed 共享配置：已就绪（保存后约 5 秒内热生效）");
+        if (remoteReady && xposedService != null) {
+            sb.append("libxposed API ").append(xposedService.getApiVersion())
+              .append("（").append(xposedService.getFrameworkName())
+              .append(" ").append(xposedService.getFrameworkVersion())
+              .append("）：已连接（修改即时热生效）");
         } else {
-            sb.append("提示：请先在 LSPosed 管理器中启用本模块并勾选“系统框架”，重启后即可热同步设置。");
+            sb.append("提示：请先在 LSPosed 管理器中启用本模块（作用域：系统框架），重启后即可连接 API 101 远程配置。");
         }
         try {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
@@ -298,7 +358,7 @@ public class MainActivity extends Activity {
         ed.apply();
 
         updateStatusText();
-        Toast.makeText(this, worldReadableOk ? "已保存，约 5 秒内生效" : "已保存（请先在 LSPosed 启用并重启）", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, remoteReady ? "已保存并即时同步至 system_server" : "已保存到本地（请先在 LSPosed 启用本模块并重启）", Toast.LENGTH_SHORT).show();
     }
 
     private void resetDefaults() {

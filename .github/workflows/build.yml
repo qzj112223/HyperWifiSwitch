@@ -25,10 +25,17 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Download Xposed API 82
+      - name: Download libxposed API 101 dependencies
         run: |
-          mkdir -p build
-          curl -fsSL -o build/api-82.jar "https://maven.aliyun.com/repository/jcenter/de/robv/android/xposed/api/82/api-82.jar"
+          mkdir -p build/lx
+          for item in "api:101.0.1" "service:101.0.0" "interface:101.0.0"; do
+            ART="${item%%:*}"
+            VER="${item##*:}"
+            curl -fsSL -o "build/lx/${ART}.zip" \
+              "https://repo1.maven.org/maven2/io/github/libxposed/${ART}/${VER}/${ART}-${VER}.aar"
+            unzip -q -o "build/lx/${ART}.zip" classes.jar -d "build/lx/${ART}"
+            cp "build/lx/${ART}/classes.jar" "build/lx/${ART}-${VER}.jar"
+          done
 
       - name: Build and sign APK
         shell: bash
@@ -38,10 +45,9 @@ jobs:
           BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -n 1)"
           PLAT_DIR="$(ls -d "$SDK"/platforms/android-* | sort -V | tail -n 1)"
           ANDROID_JAR="$PLAT_DIR/android.jar"
-          XPOSED_JAR="$PWD/build/api-82.jar"
-
-          echo "Using build-tools: $BT"
-          echo "Using platform: $ANDROID_JAR"
+          API_JAR="$PWD/build/lx/api-101.0.1.jar"
+          SVC_JAR="$PWD/build/lx/service-101.0.0.jar"
+          IFC_JAR="$PWD/build/lx/interface-101.0.0.jar"
 
           VERSION_NAME="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' AndroidManifest.xml | head -n 1)"
           VERSION_NAME="${VERSION_NAME:-dev}"
@@ -54,23 +60,23 @@ jobs:
             -I "$ANDROID_JAR" \
             --manifest AndroidManifest.xml \
             --java build/gen \
-            -A assets \
             --auto-add-overlay \
             build/res.zip
 
           find src build/gen -name '*.java' > build/sources.txt
           javac -encoding UTF-8 -source 1.8 -target 1.8 \
-            -classpath "$ANDROID_JAR:$XPOSED_JAR" \
+            -classpath "$ANDROID_JAR:$API_JAR:$SVC_JAR:$IFC_JAR" \
             -d build/classes @build/sources.txt
 
           mapfile -t CLASS_FILES < <(find build/classes -name '*.class')
           "$BT/d8" --min-api 28 \
             --lib "$ANDROID_JAR" \
-            --classpath "$XPOSED_JAR" \
+            --classpath "$API_JAR" \
             --output build/dex \
-            "${CLASS_FILES[@]}"
+            "${CLASS_FILES[@]}" "$SVC_JAR" "$IFC_JAR"
 
           (cd build/dex && zip -q -u ../unsigned-unaligned.apk classes.dex)
+          zip -q -u build/unsigned-unaligned.apk META-INF/xposed/*
           "$BT/zipalign" -f 4 build/unsigned-unaligned.apk build/unsigned-aligned.apk
 
           keytool -genkeypair \

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">HyperWifiSwitch</string>
+    <string name="module_desc">澎湃OS 4 Wi-Fi 顺畅切换增强（libxposed API 101）：降低弱信号粘连、主动扫描优选、防乒乓切换</string>
 </resources>
